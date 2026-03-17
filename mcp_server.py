@@ -2,153 +2,68 @@ from fastapi import FastAPI
 from fastmcp import FastMCP
 from pydantic import BaseModel
 
-mcp = FastMCP("my-server")
-mcp_app = mcp.http_app(path="/mcp")  # ✅ path includes /mcp
-
-# ✅ pass lifespan directly
-app = FastAPI(lifespan=mcp_app.lifespan, redirect_slashes=False)
-
+# -------------------------
+# SHARED DATA
+# -------------------------
+users = {
+    1: {"id": 1, "name": "Neeraj", "role": "developer"},
+    2: {"id": 2, "name": "Priyanshu", "role": "developer"},
+    3: {"id": 3, "name": "Rahul", "role": "admin"},
+}
 
 # -------------------------
 # BUSINESS LOGIC
 # -------------------------
-def add_numbers(a: int, b: int) -> int:
+def _add(a: int, b: int) -> int:
     return a + b
 
-def multiply_numbers(a: int, b: int) -> int:
+def _multiply(a: int, b: int) -> int:
     return a * b
 
-def get_user(user_id: int) -> dict:
-    users = {
-        1: {"id": 1, "name": "Neeraj", "role": "developer"},
-        2: {"id": 2, "name": "Priyanshu", "role": "developer"},
-    }
+def _get_user(user_id: int) -> dict:
     return users.get(user_id, {"error": "User not found"})
+
+def _get_users_by_role(role: str) -> list:
+    return [u for u in users.values() if u["role"].lower() == role.lower()]
 
 
 # -------------------------
 # FASTAPI ROUTES
+# operation_id  → MCP tool name
+# summary       → MCP tool description
 # -------------------------
 class CalcRequest(BaseModel):
     a: int
     b: int
 
-@app.post("/add")
+rest_app = FastAPI()
+
+@rest_app.post("/add", operation_id="add", summary="Add two numbers")
 def add_route(req: CalcRequest):
-    return {"result": add_numbers(req.a, req.b)}
+    return {"result": _add(req.a, req.b)}
 
-@app.post("/multiply")
+@rest_app.post("/multiply", operation_id="multiply", summary="Multiply two numbers")
 def multiply_route(req: CalcRequest):
-    return {"result": multiply_numbers(req.a, req.b)}
+    return {"result": _multiply(req.a, req.b)}
 
-@app.get("/user/{user_id}")
+@rest_app.get("/user/{user_id}", operation_id="get_user_info", summary="Get user details by ID")
 def user_route(user_id: int):
-    return get_user(user_id)
+    return _get_user(user_id)
+
+@rest_app.get("/users", operation_id="get_users_by_role", summary="Get all users with a specific role e.g. admin or developer")
+def users_by_role_route(role: str):
+    return _get_users_by_role(role)
 
 
 # -------------------------
-# MCP TOOLS
+# AUTO-GENERATE MCP FROM FASTAPI
+# No @mcp.tool() needed — operation_id becomes tool name
 # -------------------------
-@mcp.tool()
-def add(a: int, b: int) -> int:
-    """Add two numbers"""
-    return add_numbers(a, b)
+mcp = FastMCP.from_fastapi(app=rest_app)
+mcp_app = mcp.http_app(path="/mcp")
 
-@mcp.tool()
-def multiply(a: int, b: int) -> int:
-    """Multiply two numbers"""
-    return multiply_numbers(a, b)
-
-@mcp.tool()
-def get_user_info(user_id: int) -> dict:
-    """Get user details by ID"""
-    return get_user(user_id)
-
-
-# ✅ mount at root since path is already set in http_app
-app.mount("/", mcp_app)
+app = FastAPI(lifespan=mcp_app.lifespan)
+app.mount("/mcp", mcp_app)
+app.mount("/", rest_app)
 
 # run with: uvicorn mcp_server:app --port 8000
-# run with: uvicorn mcp_server:app --port 8000
-
-
-# from fastapi import FastAPI
-# from fastmcp import FastMCP
-# from pydantic import BaseModel
-# from contextlib import asynccontextmanager
-
-# app = FastAPI()
-# mcp = FastMCP("my-server")
-
-# # mcp = FastMCP("MyServer")
-
-# # Get ASGI app for HTTP or SSE
-# mcp_app = mcp.http_app(path="/")
-# # -------------------------
-# # BUSINESS LOGIC
-# # -------------------------
-
-# # mcp_app = mcp.http_app(path="/")
-
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     async with mcp_app.lifespan(app):
-#         yield
-
-# app = FastAPI(lifespan=lifespan, redirect_slashes=False)
-# def add_numbers(a: int, b: int) -> int:
-#     return a + b
-
-# def multiply_numbers(a: int, b: int) -> int:
-#     return a * b
-
-# def get_user(user_id: int) -> dict:
-#     users = {
-#         1: {"id": 1, "name": "Neeraj", "role": "developer"},
-#         2: {"id": 2, "name": "Priyanshu", "role": "developer"},
-#     }
-#     return users.get(user_id, {"error": "User not found"})
-
-
-# # -------------------------
-# # FASTAPI ROUTES
-# # -------------------------
-# class CalcRequest(BaseModel):
-#     a: int
-#     b: int
-
-# @app.post("/add")
-# def add_route(req: CalcRequest):
-#     return {"result": add_numbers(req.a, req.b)}
-
-# @app.post("/multiply")
-# def multiply_route(req: CalcRequest):
-#     return {"result": multiply_numbers(req.a, req.b)}
-
-# @app.get("/user/{user_id}")
-# def user_route(user_id: int):
-#     return get_user(user_id)
-
-
-# # -------------------------
-# # MCP TOOLS
-# # -------------------------
-# @mcp.tool()
-# def add(a: int, b: int) -> int:
-#     """Add two numbers"""
-#     return add_numbers(a, b)
-
-# @mcp.tool()
-# def multiply(a: int, b: int) -> int:
-#     """Multiply two numbers"""
-#     return multiply_numbers(a, b)
-
-# @mcp.tool()
-# def get_user_info(user_id: int) -> dict:
-#     """Get user details by ID"""
-#     return get_user(user_id)
-
-
-# app.mount("/mcp", mcp_app)
-# # app.mount("/mcp", mcp.get_asgi_app())
-# # run with: uvicorn mcp_server:app --port 8000

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { ticketsApi, Ticket } from '../api/client'
 import { StatusBadge } from './Dashboard'
 import { CheckCircle, XCircle, MessageSquare, ChevronDown } from 'lucide-react'
+import RefreshButton from '../components/RefreshButton'
 
 export default function TicketBoard() {
   const qc = useQueryClient()
@@ -11,10 +12,9 @@ export default function TicketBoard() {
   const [comment, setComment] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState<string | null>(null)
 
-  const { data: tickets = [], isLoading, refetch } = useQuery({
+  const { data: tickets = [], isLoading, isFetching, refetch } = useQuery({
     queryKey: ['tickets', filter],
     queryFn: () => ticketsApi.list(filter),
-    refetchInterval: 8000,
   })
 
   const resolve = useMutation({
@@ -37,6 +37,7 @@ export default function TicketBoard() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">Suggestion Tickets</h1>
         <div className="flex gap-2">
+          <RefreshButton onClick={() => refetch()} isFetching={isFetching} />
           {(['pending', 'approved', 'rejected', 'all'] as const).map(f => (
             <button
               key={f}

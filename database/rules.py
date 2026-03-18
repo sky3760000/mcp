@@ -26,14 +26,33 @@ def find_rule(field: str, error_type: str) -> dict | None:
     return None
 
 
-def add_rule(field_pattern: str, error_type: str, strategy: str,
-             transform_expr: str | None = None, default_value: str | None = None,
-             example_raw: str | None = None, example_fixed: str | None = None) -> int:
+def add_rule(field_pattern: str, error_type: str, description: str,
+             example_raw: str | None = None, example_fixed: str | None = None,
+             created_by: str = "human") -> int:
+    """Add an intelligence-driven rule with a plain English description."""
     with _conn() as c:
         cur = c.execute(
-            "INSERT INTO rules (field_pattern, error_type, strategy, transform_expr, "
-            "default_value, example_raw, example_fixed) VALUES (?,?,?,?,?,?,?)",
-            (field_pattern, error_type, strategy, transform_expr, default_value,
-             example_raw, example_fixed),
+            "INSERT INTO rules (field_pattern, error_type, description, "
+            "example_raw, example_fixed, created_by) VALUES (?,?,?,?,?,?)",
+            (field_pattern, error_type, description, example_raw, example_fixed, created_by),
         )
         return cur.lastrowid
+
+
+def update_rule(rule_id: int, description: str,
+                example_raw: str | None = None,
+                example_fixed: str | None = None) -> bool:
+    """Update the description and examples for an existing rule."""
+    with _conn() as c:
+        cur = c.execute(
+            "UPDATE rules SET description=?, example_raw=?, example_fixed=? WHERE id=?",
+            (description, example_raw, example_fixed, rule_id),
+        )
+    return cur.rowcount > 0
+
+
+def delete_rule(rule_id: int) -> bool:
+    """Permanently delete a rule by ID."""
+    with _conn() as c:
+        cur = c.execute("DELETE FROM rules WHERE id=?", (rule_id,))
+    return cur.rowcount > 0

@@ -56,3 +56,10 @@ def get_pending_templates() -> list[dict]:
         return [dict(r) for r in c.execute(
             "SELECT * FROM templates WHERE status='pending' ORDER BY created_at DESC"
         ).fetchall()]
+
+
+def delete_template(template_id: str) -> bool:
+    """Permanently delete a template by ID."""
+    with _conn() as c:
+        cur = c.execute("DELETE FROM templates WHERE id=?", (template_id,))
+    return cur.rowcount > 0

@@ -10,6 +10,7 @@ from api.routes.jobs import router as jobs_router
 from api.routes.tickets import router as tickets_router
 from api.routes.templates import router as templates_router
 from api.routes.rules import router as rules_router
+from api.routes.chat import router as chat_router
 
 app = FastAPI(title="DataHarmonizer API", version="2.0")
 
@@ -25,6 +26,7 @@ app.include_router(jobs_router, prefix="/api")
 app.include_router(tickets_router, prefix="/api")
 app.include_router(templates_router, prefix="/api")
 app.include_router(rules_router, prefix="/api")
+app.include_router(chat_router, prefix="/api")
 
 
 @app.get("/api/health")

@@ -26,3 +26,10 @@ def approve_template(template_id: str):
     if not ok:
         raise HTTPException(404, "Template not found")
     return {"success": True}
+
+
+@router.delete("/{template_id}", status_code=204)
+def delete_template(template_id: str):
+    ok = db_templates.delete_template(template_id)
+    if not ok:
+        raise HTTPException(404, "Template not found")

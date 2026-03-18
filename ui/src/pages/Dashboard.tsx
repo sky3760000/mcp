@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { jobsApi, ticketsApi } from '../api/client'
 import { CheckCircle, Clock, AlertCircle, Ticket } from 'lucide-react'
+import RefreshButton from '../components/RefreshButton'
 
 function StatCard({ label, value, color }: { label: string; value: number | string; color: string }) {
   return (
@@ -13,8 +14,10 @@ function StatCard({ label, value, color }: { label: string; value: number | stri
 }
 
 export default function Dashboard() {
-  const { data: jobs = [] } = useQuery({ queryKey: ['jobs'], queryFn: jobsApi.list, refetchInterval: 5000 })
-  const { data: stats } = useQuery({ queryKey: ['ticket-stats'], queryFn: ticketsApi.stats, refetchInterval: 5000 })
+  const { data: jobs = [], isFetching: fetchingJobs, refetch: refetchJobs } = useQuery({ queryKey: ['jobs'], queryFn: jobsApi.list })
+  const { data: stats, isFetching: fetchingStats, refetch: refetchStats } = useQuery({ queryKey: ['ticket-stats'], queryFn: ticketsApi.stats })
+
+  function refresh() { refetchJobs(); refetchStats() }
 
   const running = jobs.filter(j => j.status === 'running').length
   const done = jobs.filter(j => j.status === 'done').length
@@ -23,7 +26,10 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+        <RefreshButton onClick={refresh} isFetching={fetchingJobs || fetchingStats} />
+      </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard label="Running" value={running} color="text-blue-600" />

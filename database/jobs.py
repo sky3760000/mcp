@@ -47,6 +47,17 @@ def get_job(job_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def cancel_job(job_id: str) -> bool:
+    """Mark a queued or running job as cancelled. Returns True if a row was updated."""
+    with _conn() as c:
+        cur = c.execute(
+            "UPDATE jobs SET status='cancelled', completed_at=? "
+            "WHERE id=? AND status IN ('queued','running')",
+            (datetime.utcnow().isoformat(), job_id),
+        )
+    return cur.rowcount > 0
+
+
 def get_all_jobs(limit: int = 50) -> list[dict]:
     with _conn() as c:
         return [dict(r) for r in c.execute(

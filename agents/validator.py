@@ -1,9 +1,8 @@
 """
-Validator Agent
+Validator Agent — Intelligence-driven.
 Checks each cell for missing values, type errors, and format issues.
-Uses SQLite rules first, then ChromaDB RAG fallback.
+Applies rules using plain-English descriptions via LLM — no eval/formulas.
 """
-import re
 import json
 import pandas as pd
 from langchain_ollama import ChatOllama
@@ -16,62 +15,62 @@ from config import OLLAMA_MODEL, OLLAMA_BASE_URL, RAG_SIMILARITY_THRESHOLD
 
 _llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
 
-SYSTEM = """You are a data validation expert. Given a cell value, column name, and its semantic type,
-classify the issue as one of: missing | type_error | format_error | range_error | suspicious | ok.
-Respond ONLY with JSON: {"issue_type": "...", "reason": "one line"}"""
+_APPLY_SYSTEM = """You are a data cleaning expert. You will be given:
+- A column name
+- A raw cell value that has an issue
+- A rule description explaining how to fix this type of issue
+
+Apply the rule intelligently and return the corrected value.
+Handle typos, format variations, and edge cases as described.
+
+Respond ONLY with a JSON object in this exact format:
+{"fixed_value": "<corrected value>", "action": "fixed|skip_row|flag"}
+
+Use action "fixed" when you can correct the value.
+Use action "skip_row" when the rule says to skip rows missing mandatory identifiers.
+Use action "flag" when the value cannot be corrected and needs human review.
+Do NOT include any explanation outside the JSON."""
 
 
-def _apply_strategy(raw_value, rule: dict, col_values: list) -> tuple[any, str]:
-    """Apply the rule strategy. Returns (fixed_value, applied_strategy)."""
-    strategy = rule.get("strategy", "flag")
+def _apply_rule_with_llm(raw_value: any, rule: dict, col: str) -> tuple[any, str]:
+    """Ask the LLM to apply a plain-English rule. Returns (fixed_value, action)."""
+    description = rule.get("description", "")
+    example_raw = rule.get("example_raw", "")
+    example_fixed = rule.get("example_fixed", "")
 
-    if strategy == "fill_default":
-        return rule.get("default_value"), "fill_default"
+    example_hint = ""
+    if example_raw and example_fixed:
+        example_hint = f"\nExample: '{example_raw}' → '{example_fixed}'"
 
-    elif strategy == "fill_mean":
-        nums = [float(v) for v in col_values if v is not None and str(v).strip() != ""]
-        return (sum(nums) / len(nums) if nums else None), "fill_mean"
+    prompt = (
+        f"Column: {col}\n"
+        f"Raw value: {repr(str(raw_value))}\n"
+        f"Rule: {description}{example_hint}"
+    )
 
-    elif strategy == "fill_mode":
-        if col_values:
-            from collections import Counter
-            mode = Counter(v for v in col_values if v is not None).most_common(1)
-            return (mode[0][0] if mode else None), "fill_mode"
-        return None, "fill_mode"
+    try:
+        resp = _llm.invoke([
+            SystemMessage(content=_APPLY_SYSTEM),
+            HumanMessage(content=prompt),
+        ])
+        result = json.loads(resp.content.strip())
+        action = result.get("action", "fixed")
+        fixed = result.get("fixed_value", raw_value)
 
-    elif strategy == "transform" and rule.get("transform_expr"):
-        try:
-            result = eval(rule["transform_expr"], {"v": str(raw_value), "re": re, "pd": pd})
-            return result, "transform"
-        except Exception:
-            return raw_value, "transform_failed"
-
-    elif strategy == "skip_row":
-        return "__SKIP__", "skip_row"
-
-    return raw_value, "flag"
+        if action == "skip_row":
+            return "__SKIP__", "skip_row"
+        if action == "flag":
+            return "__FLAG__", "flag"
+        return fixed, "llm_applied"
+    except Exception:
+        # If LLM fails, fall back to returning the raw value flagged
+        return raw_value, "llm_error"
 
 
-def _classify_cell(value, col: str, col_type: str) -> dict | None:
-    """Quick rule-based classification. Returns issue dict or None if ok."""
-    if value is None or str(value).strip() == "" or str(value).lower() in ("nan", "none", "null", "n/a"):
+def _quick_classify(value, col: str) -> dict | None:
+    """Fast heuristic to detect obvious issues without LLM. Returns issue dict or None."""
+    if value is None or str(value).strip() == "" or str(value).lower() in ("nan", "none", "null", "n/a", "-", ""):
         return {"issue_type": "missing", "reason": "empty or null value"}
-
-    if col_type in ("integer", "float"):
-        try:
-            float(str(value).replace(",", "").replace("$", "").strip())
-        except ValueError:
-            return {"issue_type": "type_error", "reason": f"expected numeric, got '{value}'"}
-
-    if col_type == "date":
-        try:
-            pd.to_datetime(str(value))
-        except Exception:
-            return {"issue_type": "format_error", "reason": f"unrecognised date format '{value}'"}
-
-    if col_type == "email" and "@" not in str(value):
-        return {"issue_type": "format_error", "reason": "missing @ in email"}
-
     return None
 
 
@@ -81,61 +80,86 @@ def validator_agent(state: PipelineState) -> PipelineState:
     issues: list[dict] = []
     validated_rows: list[dict] = []
 
-    # Build column value lists for fill_mean/fill_mode
-    col_values: dict[str, list] = {col: [] for col in schema}
-    for row in rows:
-        for col in schema:
-            v = row.get(col)
-            if v is not None and str(v).strip() not in ("", "nan", "none", "null"):
-                col_values.setdefault(col, []).append(v)
-
     for row_idx, row in enumerate(rows):
         new_row = dict(row)
         skip = False
 
-        for col, col_meta in schema.items():
+        for col in schema:
             if col not in row:
                 continue
             raw_val = row[col]
-            col_type = col_meta.get("type", "string")
 
-            # Step 1: quick heuristic classification
-            issue = _classify_cell(raw_val, col, col_type)
+            # Step 1: quick heuristic check (missing / null)
+            issue = _quick_classify(raw_val, col)
+
+            # Step 2: if no quick issue, check type from schema
+            if issue is None:
+                col_meta = schema.get(col, {})
+                col_type = col_meta.get("type", "string")
+
+                if col_type in ("integer", "float"):
+                    try:
+                        float(str(raw_val).replace(",", "").replace("$", "").strip())
+                    except ValueError:
+                        issue = {"issue_type": "type_error", "reason": f"expected numeric, got '{raw_val}'"}
+
+                elif col_type == "date":
+                    try:
+                        pd.to_datetime(str(raw_val))
+                    except Exception:
+                        issue = {"issue_type": "format_error", "reason": f"unrecognised date '{raw_val}'"}
+
+                elif col_type == "email" and "@" not in str(raw_val):
+                    issue = {"issue_type": "format_error", "reason": "missing @ in email"}
+
             if issue is None:
                 continue
 
-            # Step 2: exact SQLite rule lookup
+            # Step 3: find matching rule in SQLite
             rule = db_rules.find_rule(col, issue["issue_type"])
 
-            # Step 3: RAG fallback
+            # Step 4: RAG fallback if no exact rule
             if rule is None:
-                desc = f"{col} {issue['issue_type']} value={raw_val}"
-                hits = rag_rules.search(desc, top_k=1)
+                query = f"column={col} issue={issue['issue_type']} value={raw_val}"
+                hits = rag_rules.search(query, top_k=1)
                 if hits and hits[0]["similarity"] >= RAG_SIMILARITY_THRESHOLD:
                     rule = hits[0]
 
             if rule:
-                fixed, applied = _apply_strategy(raw_val, rule, col_values.get(col, []))
-                if fixed == "__SKIP__":
+                # Step 5: LLM applies the rule using its plain-English description
+                fixed, action = _apply_rule_with_llm(raw_val, rule, col)
+
+                if action == "skip_row":
                     skip = True
                     break
-                new_row[col] = fixed
-                issues.append({
-                    "row_idx": row_idx, "col": col,
-                    "issue_type": issue["issue_type"],
-                    "raw_value": str(raw_val),
-                    "fixed_value": str(fixed),
-                    "strategy": applied,
-                    "rule_matched": True,
-                })
+
+                if action == "flag" or fixed == "__FLAG__":
+                    issues.append({
+                        "row_idx": row_idx, "col": col,
+                        "issue_type": issue["issue_type"],
+                        "raw_value": str(raw_val),
+                        "fixed_value": None,
+                        "action": "flagged_for_review",
+                        "rule_matched": True,
+                    })
+                else:
+                    new_row[col] = fixed
+                    issues.append({
+                        "row_idx": row_idx, "col": col,
+                        "issue_type": issue["issue_type"],
+                        "raw_value": str(raw_val),
+                        "fixed_value": str(fixed),
+                        "action": action,
+                        "rule_matched": True,
+                    })
             else:
-                # No rule — flag and let Pattern Agent handle it
+                # No rule — let Pattern Agent handle it
                 issues.append({
                     "row_idx": row_idx, "col": col,
                     "issue_type": issue["issue_type"],
                     "raw_value": str(raw_val),
                     "fixed_value": None,
-                    "strategy": "flag",
+                    "action": "no_rule",
                     "rule_matched": False,
                 })
 

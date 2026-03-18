@@ -31,16 +31,21 @@ def sync_from_db() -> int:
 
     docs, ids, metas = [], [], []
     for r in rules:
-        text = f"{r['field_pattern']} {r['error_type']} {r['strategy']} {r.get('example_raw','')} {r.get('example_fixed','')}"
+        # Use the plain-English description as the searchable document text
+        description = r.get("description") or ""
+        example_raw = r.get("example_raw") or ""
+        example_fixed = r.get("example_fixed") or ""
+        text = f"{r['field_pattern']} {r['error_type']} {description} {example_raw} {example_fixed}"
         docs.append(text)
         ids.append(f"rule_{r['id']}")
         metas.append({
             "source": "rules",
             "rule_id": str(r["id"]),
             "error_type": r["error_type"],
-            "strategy": r["strategy"],
-            "transform_expr": r.get("transform_expr") or "",
-            "default_value": r.get("default_value") or "",
+            "field_pattern": r["field_pattern"],
+            "description": description,
+            "example_raw": example_raw,
+            "example_fixed": example_fixed,
         })
 
     col.add(documents=docs, ids=ids, metadatas=metas)

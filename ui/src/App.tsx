@@ -14,7 +14,6 @@ function Nav() {
   const { data: stats } = useQuery({
     queryKey: ['ticket-stats'],
     queryFn: ticketsApi.stats,
-    refetchInterval: 10_000,
   })
 
   const link = (to: string, label: string, Icon: React.ElementType, badge?: number) => (

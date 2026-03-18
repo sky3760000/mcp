@@ -4,7 +4,7 @@ LangGraph Supervisor — builds and runs the pipeline StateGraph.
 Flow per chunk:
   classifier (once) → extractor → [validator ‖ pattern_agent] → template_agent → END
 """
-import asyncio
+import threading
 from langgraph.graph import StateGraph, END
 
 from .state import PipelineState
@@ -29,13 +29,8 @@ def _build_graph() -> StateGraph:
     g.add_node("pattern_agent", pattern_agent)
     g.add_node("template_agent", template_agent)
 
-    # Sequential: classifier → extractor
     g.set_entry_point("classifier")
     g.add_edge("classifier", "extractor")
-
-    # Semi-parallel: extractor → validator & pattern run on shared state sequentially
-    # (LangGraph parallel via Send requires separate state copies; for simplicity we
-    #  run validator then pattern_agent, each reading/writing validated_chunk + issues)
     g.add_edge("extractor", "validator")
     g.add_edge("validator", "pattern_agent")
     g.add_edge("pattern_agent", "template_agent")
@@ -50,10 +45,11 @@ _graph = _build_graph()
 # ── Public run functions ─────────────────────────────────────────────────────
 
 def run_batch(job_id: str, file_path: str,
-              progress_callback=None) -> PipelineState:
+              progress_callback=None,
+              cancel_event: threading.Event | None = None) -> PipelineState:
     """
     Process all chunks sequentially.
-    progress_callback(chunk_idx, total_chunks, state) called after each chunk.
+    Checks cancel_event between chunks — stops cleanly if set.
     """
     chunker = get_chunker(file_path, CHUNK_SIZE)
     total = chunker.total_chunks() or 1
@@ -71,6 +67,9 @@ def run_batch(job_id: str, file_path: str,
     }
 
     for chunk_idx in range(total):
+        if cancel_event and cancel_event.is_set():
+            break
+
         state["current_chunk"] = chunk_idx
         state = _graph.invoke(state)
 
@@ -88,9 +87,11 @@ def run_batch(job_id: str, file_path: str,
     return state
 
 
-def run_stream(job_id: str, file_path: str):
+def run_stream(job_id: str, file_path: str,
+               cancel_event: threading.Event | None = None):
     """
     Generator version — yields (chunk_idx, total, state) after each chunk.
+    Stops cleanly if cancel_event is set.
     """
     chunker = get_chunker(file_path, CHUNK_SIZE)
     total = chunker.total_chunks() or 1
@@ -108,6 +109,9 @@ def run_stream(job_id: str, file_path: str):
     }
 
     for chunk_idx in range(total):
+        if cancel_event and cancel_event.is_set():
+            break
+
         state["current_chunk"] = chunk_idx
         state = _graph.invoke(state)
 

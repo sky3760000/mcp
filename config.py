@@ -15,6 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "data", "dataharmonizer.db")
 CHROMA_PATH = os.path.join(BASE_DIR, "data", "chroma")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 
 # ── Servers ────────────────────────────────────────────
 MCP_SERVER_HOST = "127.0.0.1"

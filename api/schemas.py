@@ -14,13 +14,23 @@ class TemplateApprove(BaseModel):
 class RuleCreate(BaseModel):
     field_pattern: str
     error_type: str
-    strategy: str
-    transform_expr: str | None = None
-    default_value: str | None = None
+    description: str                  # plain English — LLM applies this
     example_raw: str | None = None
     example_fixed: str | None = None
 
 
+class RuleUpdate(BaseModel):
+    description: str
+    example_raw: str | None = None
+    example_fixed: str | None = None
+
+
+class ChatMessage(BaseModel):
+    message: str
+
+
+# JobCreate is no longer used — job creation uses Form fields + file upload.
+# Kept for CLI / programmatic use.
 class JobCreate(BaseModel):
     file_path: str
     mode: str = "batch"   # "batch" | "stream"
